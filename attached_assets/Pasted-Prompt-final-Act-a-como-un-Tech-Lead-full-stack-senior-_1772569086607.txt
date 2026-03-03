@@ -1,0 +1,346 @@
+Prompt final
+
+Actúa como un Tech Lead full-stack senior y arquitecto de software. Genera un proyecto MVP funcional completo (código listo para correr) de una “Mesa de Ayuda Inteligente Universitaria” con autoservicio, tickets y paneles por rol, siguiendo los mismos lineamientos y orden estructural del aplicativo de certificaciones (arquitectura clara por capas, rutas explícitas, tipos centralizados, store/servicios, guards, UI consistente, persistencia real, README exhaustivo y sin TODOs).
+
+0) Principios de arquitectura (obligatorio)
+
+Mantén una estructura similar a nuestro sistema de certificaciones:
+
+Frontend: rutas claras, layouts protegidos, contexto/auth provider, capa lib/ para servicios (API client), types/ para interfaces, components/ y pages/app/ bien separados.
+
+Backend: api/routers, services, models, schemas, core (settings, security), db (session, init, seeds), ai (RAG), middleware.
+
+Todo debe funcionar localmente.
+
+No dejes nada como “TODO”.
+
+Incluye seed inicial (admin + categorías base + 8 KB artículos demo).
+
+Incluye docker-compose con Postgres (preferido) y modo fallback SQLite (facil migración).
+
+1) Tech stack obligatorio
+Frontend
+
+Next.js (App Router) + TypeScript
+
+UI simple usable con Tailwind (o CSS modules)
+
+Manejo de auth con JWT (access; refresh opcional)
+
+Guards: protección por rol en frontend (layout/route guard)
+
+Backend
+
+FastAPI
+
+DB: PostgreSQL (docker-compose) o SQLite como fallback
+
+ORM: SQLAlchemy o SQLModel
+
+Auth: JWT, passwords con bcrypt
+
+Validación con Pydantic
+
+CORS configurado
+
+Rate limit básico endpoints públicos (middleware simple)
+
+IA
+
+OpenAI:
+
+classify_issue(text) → categoría/subcategoría + prioridad + confianza + resumen
+
+search_kb(query) con embeddings (topK)
+
+draft_answer(text, context) → respuesta sugerida
+
+Implementa RAG simple:
+
+Guardar embeddings de KB en DB
+
+Embedding query → topK → contexto → respuesta
+
+Fallback si OpenAI falla:
+
+búsqueda textual en KB y sugerir artículos
+
+2) Roles y accesos (obligatorio)
+Roles: PUBLIC, AGENT, ADMIN
+PUBLIC (sin login)
+
+/ (autoservicio)
+
+input problema
+
+muestra: categoría sugerida, top 3 artículos, respuesta sugerida
+
+botones: “✅ Se resolvió” / “❌ No se resolvió → Crear ticket”
+
+/ticket/[publicCode] (seguimiento)
+
+consulta por publicCode + correo (o token simple)
+
+ver estado + mensajes públicos
+
+enviar mensaje público
+
+AGENT (login)
+
+/agent (bandeja)
+
+tabla: id, fecha, categoría, prioridad, estado, solicitante
+
+filtros: estado/prioridad/categoría
+
+/agent/ticket/[id]
+
+detalle: texto original, resumen IA, clasificación IA, artículos sugeridos, respuesta sugerida
+
+timeline mensajes
+
+acciones: responder, cambiar estado (OPEN/IN_PROGRESS/RESOLVED/ESCALATED), asignarse, notas internas
+
+ADMIN (login)
+
+Todo lo de AGENT
+
+/admin
+
+/admin/kb
+
+CRUD KB (markdown), tags, active/inactive
+
+al guardar: generar embeddings automáticamente
+
+/admin/settings
+
+categorías/subcategorías (CRUD)
+
+reglas de prioridad
+
+umbral incidente masivo (N tickets en M minutos)
+
+plantillas de respuesta
+
+parámetros OpenAI (modelo/temperatura/limites)
+
+usuarios AGENT/ADMIN (CRUD)
+
+/admin/dashboard
+
+KPIs: total tickets semana, top categorías, tiempo promedio resolución (si hay), abiertos vs resueltos
+
+/admin/incidents
+
+ver incidentes, cerrar incidente, activar/desactivar
+
+Autorización basada en roles en backend (dependencies/guards) y frontend (layout guard).
+
+3) Modelo de datos (obligatorio)
+
+Tablas mínimas (con migraciones si Postgres):
+
+users (id, name, email, password_hash, role)
+
+tickets (id, public_code, created_at, updated_at, status, priority, category_id, subcategory_id, requester_name, requester_email, requester_id_optional, summary_ai, classification_ai_json, incident_flag, assigned_to_user_id)
+
+messages (id, ticket_id, created_at, sender_type: PUBLIC/AGENT, sender_user_id nullable, body, internal_note boolean)
+
+categories (id, name, parent_id nullable)
+
+kb_articles (id, title, content_md, tags, is_active, created_at, updated_at)
+
+kb_embeddings (id, article_id, embedding_vector, model, updated_at)
+
+incidents (id, category_id, started_at, ended_at nullable, active boolean, note)
+
+4) Endpoints API (obligatorio)
+
+PUBLIC:
+
+POST /api/public/assist → {classification, topK_articles, suggested_answer}
+
+POST /api/public/tickets → crear ticket (con adjunto opcional)
+
+GET /api/public/tickets/{publicCode}?email=... → estado + mensajes públicos
+
+POST /api/public/tickets/{publicCode}/message → mensaje público
+
+AUTH:
+
+POST /api/auth/login
+
+GET /api/auth/me
+
+AGENT/ADMIN:
+
+GET /api/tickets (filtros query)
+
+GET /api/tickets/{id}
+
+POST /api/tickets/{id}/message
+
+PATCH /api/tickets/{id} (status, assign, priority, category)
+
+ADMIN:
+
+CRUD /api/admin/categories
+
+CRUD /api/admin/kb
+
+GET/PUT /api/admin/settings
+
+GET /api/admin/dashboard
+
+CRUD /api/admin/incidents
+
+5) Incidente masivo (obligatorio)
+
+Detección automática:
+
+si en ventana M (ej 15 min) hay >= N tickets misma categoría → incident_flag true y crear/activar incidente
+
+PUBLIC:
+
+banner visible si hay incidente activo: “Estamos presentando fallas…”
+
+ADMIN:
+
+cerrar incidente manualmente
+
+6) Frontend: estructura y lineamientos (obligatorio)
+
+Debe quedar similar en orden a nuestro proyecto de certificaciones:
+
+Rutas (App Router)
+
+app/page.tsx (PUBLIC autoservicio)
+
+app/ticket/[publicCode]/page.tsx (seguimiento)
+
+app/login/page.tsx
+
+app/agent/layout.tsx (guard AGENT/ADMIN)
+
+app/agent/page.tsx (bandeja)
+
+app/agent/ticket/[id]/page.tsx
+
+app/admin/layout.tsx (guard ADMIN)
+
+app/admin/page.tsx
+
+app/admin/kb/page.tsx
+
+app/admin/settings/page.tsx
+
+app/admin/dashboard/page.tsx
+
+app/admin/incidents/page.tsx
+
+Capas como en certificaciones
+
+src/lib/api.ts (cliente fetch + interceptores + manejo JWT)
+
+src/lib/auth.ts (login/logout, storage token)
+
+src/context/AuthContext.tsx (provider)
+
+src/types/* (ticket, category, kb, user)
+
+src/components/* (layout, tables, dialogs)
+
+UI simple (Tailwind)
+
+7) Backend: estructura y lineamientos (obligatorio)
+
+Carpetas sugeridas (mantener orden por “capas”):
+
+backend/app/main.py
+
+backend/app/core/settings.py, security.py (JWT, bcrypt)
+
+backend/app/db/session.py, init_db.py, seeds.py
+
+backend/app/models/* (SQLAlchemy)
+
+backend/app/schemas/* (Pydantic)
+
+backend/app/routers/auth.py, public.py, tickets.py, admin.py
+
+backend/app/services/tickets_service.py, kb_service.py, incidents_service.py
+
+backend/app/ai/openai_client.py (wrapper)
+
+backend/app/ai/rag.py (embeddings + search + draft)
+
+backend/app/middleware/rate_limit.py
+
+backend/app/utils/*
+
+8) OpenAI prompts internos (obligatorio)
+
+Incluye prompts robustos para:
+
+Clasificación (devuelve JSON estricto)
+
+Resumen (breve, factual)
+
+Respuesta sugerida (pasos concretos, no alucinar, referenciar KB, recomendar ticket solo si no se resuelve)
+
+Debe incluir:
+
+system prompt
+
+developer instructions
+
+output schema controlado
+
+9) Entregables (obligatorio)
+
+Genera:
+
+Estructura completa de carpetas (frontend y backend)
+
+Código fuente completo
+
+README con:
+
+requisitos
+
+variables de entorno
+
+cómo correr backend y frontend
+
+scripts
+
+docker-compose (Postgres) + modo sqlite
+
+Semillas iniciales:
+
+admin por defecto
+
+categorías base: Acceso, Correo, Cursos, Otros
+
+8 artículos KB demo
+
+Ejemplos curl para endpoints clave
+
+Explicación breve del flujo de roles
+
+IMPORTANTE:
+
+MVP debe correr localmente sin dependencias externas aparte de OpenAI key.
+
+Si OpenAI falla, debe activar fallback por texto.
+
+10) Credenciales iniciales
+
+ADMIN: admin@demo.edu
+ / admin
+
+AGENT: agent@demo.edu
+ / admin
+
+Ahora genera el proyecto completo.
