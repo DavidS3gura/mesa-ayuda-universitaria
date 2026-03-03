@@ -100,7 +100,9 @@ export default function Home() {
                   <span>Sugerencia de Inteligencia Artificial</span>
                 </div>
                 <div className="text-lg text-slate-800 font-medium">
-                  <ReactMarkdown className="markdown-body !text-base">{assistMutation.data.suggestedAnswer}</ReactMarkdown>
+                  <div className="text-base prose prose-sm max-w-none">
+                    <ReactMarkdown>{assistMutation.data.suggestedAnswer}</ReactMarkdown>
+                  </div>
                 </div>
               </div>
               
