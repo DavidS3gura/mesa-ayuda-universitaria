@@ -9,38 +9,119 @@ export async function registerRoutes(
   app: Express
 ): Promise<Server> {
   
-  // Public - Assist (RAG simplified)
-  app.post(api.public.assist.path, async (req, res) => {
+  // Public - Assist (KB search + AI when available + fallback)
+app.post(api.public.assist.path, async (req, res) => {
+  // Helpers
+  const normalize = (s: string) =>
+    (s || "")
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, ""); // remove accents
+
+  const scoreArticle = (query: string, title: string, content: string) => {
+    const q = normalize(query).trim();
+    if (!q) return 0;
+
+    const t = normalize(title);
+    const c = normalize(content);
+
+    let score = 0;
+
+    // Strong signal: full query in title/content
+    if (q.length > 2 && t.includes(q)) score += 12;
+    if (q.length > 2 && c.includes(q)) score += 6;
+
+    // Token signals
+    const tokens = q.split(/\s+/).filter(Boolean);
+    for (const w of tokens) {
+      if (w.length < 3) continue; // ignore very short words
+      if (t.includes(w)) score += 4;
+      if (c.includes(w)) score += 1;
+    }
+
+    return score;
+  };
+
+  try {
+    // 1) Validate input
+    const input = api.public.assist.input.parse(req.body);
+    const { issue } = input;
+
+    // 2) Load KB and rank by text
+    const articles = await storage.getKbArticles(); // expected to return active articles
+    const ranked = (articles || [])
+      .map((a: any) => {
+        const title = a.title ?? "";
+        const content = a.contentMd ?? "";
+        return { ...a, _score: scoreArticle(issue, title, content) };
+      })
+      .sort((x: any, y: any) => (y._score ?? 0) - (x._score ?? 0));
+
+    const topMatches = ranked.filter((a: any) => (a._score ?? 0) > 0).slice(0, 3);
+    const finalArticles = topMatches.length ? topMatches : ranked.slice(0, 3);
+
+    // 3) Try OpenAI (optional; may fail due to quota/billing)
     try {
-      const input = api.public.assist.input.parse(req.body);
-      const { issue } = input;
-      
-      // Simulating classification using OpenAI AI Integrations
       const response = await openai.chat.completions.create({
-        model: "gpt-4o-mini", // fallback to a generic model
+        model: "gpt-4o-mini",
         messages: [
-          { role: "system", content: "You are a university help desk assistant. Classify the user issue into a JSON object: { suggestedCategory: string, summary: string, priority: string, suggestedAnswer: string }. Possible priorities: LOW, NORMAL, HIGH, URGENT. Be concise." },
-          { role: "user", content: issue }
+          {
+            role: "system",
+            content:
+              "You are a university help desk assistant. Return a JSON object with keys: { suggestedCategory: string, summary: string, priority: string, suggestedAnswer: string }. " +
+              "Possible priorities: LOW, NORMAL, HIGH, URGENT. " +
+              "Use the provided KB context to suggest steps. If KB is insufficient, say so and suggest creating a ticket. Be concise.",
+          },
+          {
+            role: "user",
+            content:
+              `User issue:\n${issue}\n\n` +
+              `KB context (may be partial):\n` +
+              finalArticles
+                .map((a: any, idx: number) => {
+                  const title = a.title ?? "";
+                  const content = a.contentMd ?? "";
+                  return `#${idx + 1} ${title}\n${content}`;
+                })
+                .join("\n\n---\n\n"),
+          },
         ],
-        response_format: { type: "json_object" }
+        response_format: { type: "json_object" },
       });
-      
+
       const aiContent = response.choices[0]?.message?.content || "{}";
       const classification = JSON.parse(aiContent);
-      
-      const articles = await storage.getKbArticles();
-      const topArticles = articles.slice(0, 3); // Naive search for now
-      
-      res.json({
+
+      return res.json({
         classification,
-        articles: topArticles,
-        suggestedAnswer: classification.suggestedAnswer || "Por favor crea un ticket si esto no resuelve tu duda."
+        articles: finalArticles.map(({ _score, ...rest }: any) => rest),
+        suggestedAnswer:
+          classification?.suggestedAnswer ||
+          "Revisa los artículos sugeridos. Si no se resuelve, crea un ticket.",
       });
-    } catch (err: any) {
-      console.error(err);
-      res.status(500).json({ message: err.message });
+    } catch (aiErr: any) {
+      // 4) Fallback: KB-only response (no AI)
+      console.error("Assist fallback (OpenAI failed):", aiErr?.message || aiErr);
+
+      return res.json({
+        classification: {
+          suggestedCategory: "GENERAL",
+          summary:
+            "No fue posible generar respuesta con IA. Mostrando artículos sugeridos desde la Base de Conocimientos.",
+          priority: "NORMAL",
+        },
+        articles: finalArticles.map(({ _score, ...rest }: any) => rest),
+        suggestedAnswer:
+          "Te sugerimos revisar los artículos recomendados. Si el inconveniente persiste, crea un ticket para que soporte lo atienda.",
+        aiError: aiErr?.message || "OpenAI error",
+      });
     }
-  });
+  } catch (err: any) {
+    console.error("Assist error:", err?.message || err);
+    return res.status(400).json({ message: err?.message || "Solicitud inválida" });
+  }
+});
+
 
   // Public - Create Ticket
   app.post(api.public.createTicket.path, async (req, res) => {

@@ -1,6 +1,36 @@
-node_modules
-dist
+# Env / secrets
+.env
+.env.*
+!.env.example
+
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Builds
+dist/
+client/dist/
+server/dist/
+.build/
+out/
+
+# Vite / tooling
+.vite/
+.cache/
+.eslintcache
+
+# Logs
+*.log
+
+# OS / editor
 .DS_Store
-server/public
-vite.config.ts.*
-*.tar.gz
+Thumbs.db
+.vscode/
+.idea/
+
+# Docker volumes / local state
+.local/
+pgdata/
+
+# Git (IMPORTANT: do not upload nested repos)
+.git/
